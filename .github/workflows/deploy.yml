@@ -1,0 +1,48 @@
+name: Deploy
+
+# Merging a pull request into one of the branches below deploys this repo. Nothing else does:
+# a direct push does not deploy, but goes out with the next merged pull request.
+# Never edit tracked files on the server: the deploy stops if it finds a change.
+# What runs on the server is installed there by hand; nothing in this repository changes it.
+#
+# Database: new files in backend/migrations/ run by themselves, before the code, in name order,
+# once per database. Name them with the next number (NNN_name.sql). A failing file stops the
+# deploy. Code going back does not undo them, so only ADD things; remove in a later change.
+# A file that cannot run inside a transaction starts with the line: -- no-transaction
+# Do not also run the file by hand in Supabase.
+
+on:
+  pull_request:
+    types: [closed]
+    branches: [main]
+
+permissions: {}
+
+jobs:
+  deploy:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: deploy-${{ github.event.pull_request.base.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Deploy on the server
+        env:
+          DEPLOY_KEY: ${{ secrets.DEPLOY_KEY }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          BRANCH: ${{ github.event.pull_request.base.ref }}
+          COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "No deploy key here (a pull request from a fork cannot deploy)."
+            exit 1
+          fi
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=30 "root@$DEPLOY_HOST" "$BRANCH $COMMIT"
